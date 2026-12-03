@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+logs/
+coverage/
+.DS_Store
+
+# Local backups and deployment staging artifacts
+backup/
+.backups/
+server.js.deploying
