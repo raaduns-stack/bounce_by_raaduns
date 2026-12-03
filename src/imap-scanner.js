@@ -152,6 +152,11 @@ async function scanInbox(inboxId) {
       }
 
       const allUids = await client.search({ all: true }, { uid: true });
+      // Keep the displayed discovered count aligned with the current INBOX while preserving the UID cursor and processed totals.
+      await db.execute(
+        'UPDATE bounce_mailbox_imports SET total_messages = ?, updated_at = NOW() WHERE inbox_id = ?',
+        [allUids.length, id]
+      );
       result.scanType = state.import_status === 'completed' ? 'incremental' : 'historical_import';
       await db.execute('UPDATE bounce_scan_logs SET scan_type = ? WHERE id = ?', [result.scanType, scanId]);
       // Retry failed/interrupted work first, then select the next bounded UID window.

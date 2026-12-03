@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-async function runImportScenario({ uids, failOnce = [] }) {
+async function runImportScenario({ uids, failOnce = [], afterFirstScan = null }) {
+  const currentUids = [...uids];
   const state = { uid_validity: '9001', import_status: 'running', last_uid: 0, total_messages: uids.length, processed_messages: 0, failed_messages: 0 };
   const processing = new Map();
   const failed = new Set(failOnce);
@@ -50,6 +51,7 @@ async function runImportScenario({ uids, failOnce = [] }) {
       }
       if (sql.startsWith('SELECT COUNT(*) AS remaining')) return [[{ remaining: [...processing.values()].filter(v => ['pending','failed','processing'].includes(v.status)).length }]];
       if (sql.startsWith('SELECT last_uid FROM bounce_mailbox_imports')) return [[{ last_uid: state.last_uid }]];
+      if (sql.startsWith('UPDATE bounce_mailbox_imports SET total_messages')) { state.total_messages = Number(params[0]); return [{ affectedRows: 1 }]; }
       if (sql.startsWith('UPDATE bounce_mailbox_imports SET last_uid')) {
         state.last_uid = Math.max(state.last_uid, Number(params[0]));
         state.processed_messages += Number(params[1]);
@@ -67,7 +69,7 @@ async function runImportScenario({ uids, failOnce = [] }) {
     constructor() { this.mailbox = { uidValidity: 9001 }; }
     async connect() {}
     async getMailboxLock() { return { release() {} }; }
-    async search() { return [...uids]; }
+    async search() { return [...currentUids]; }
     async fetchOne(uid) {
       fetched.push(Number(uid));
       if (failed.has(Number(uid))) { failed.delete(Number(uid)); throw new Error('fixture interrupted fetch'); }
@@ -96,6 +98,7 @@ async function runImportScenario({ uids, failOnce = [] }) {
     const { scanInbox } = require(scannerPath);
     const first = await scanInbox(7);
     const stateAfterFirst = { ...state };
+    if (afterFirstScan) afterFirstScan(currentUids);
     const second = await scanInbox(7);
     const third = await scanInbox(7);
     return { first, second, third, state, stateAfterFirst, processing, fetched, flags, scanType }
@@ -121,6 +124,19 @@ async function runImportScenario({ uids, failOnce = [] }) {
   assert.equal(normal.flags.length, 150);
   assert.equal(new Set(normal.flags.map(x => x.uid)).size, 150);
 
+  const arrivals = await runImportScenario({
+    uids: Array.from({ length: 150 }, (_,i) => i + 1),
+    afterFirstScan: current => current.push(...Array.from({ length: 25 }, (_,i) => i + 151))
+  });
+  assert.equal(arrivals.stateAfterFirst.total_messages, 150);
+  assert.equal(arrivals.second.messagesSeen, 75);
+  assert.equal(arrivals.state.total_messages, 175);
+  assert.equal(arrivals.state.processed_messages, 175);
+  assert.equal(arrivals.state.last_uid, 175);
+  assert.equal(arrivals.second.importStatus, 'completed');
+  assert.equal(arrivals.third.scanType, 'incremental');
+  assert.equal(arrivals.third.messagesSeen, 0);
+
   const interrupted = await runImportScenario({ uids: Array.from({ length: 150 }, (_,i) => i + 1), failOnce: [1] });
   assert.equal(interrupted.first.messagesSeen, 100);
   assert.equal(interrupted.first.messagesFailed, 1);
@@ -132,5 +148,5 @@ async function runImportScenario({ uids, failOnce = [] }) {
   assert.equal(interrupted.state.processed_messages, 150);
   assert.equal(interrupted.flags.length, 150);
 
-  console.log('IMAP scanner historical import, cursor, completion and retry tests passed.');
+  console.log('IMAP scanner historical import, live discovered-count updates, cursor, completion and retry tests passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

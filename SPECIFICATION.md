@@ -260,7 +260,7 @@ This document is authoritative. Any change to approved architecture, suppression
 
 - Initial mailbox import scope: **all existing INBOX messages**.
 - Processing batch size: **100 messages per scan invocation**.
-- Historical import is resumable. bounce_mailbox_imports stores the mailbox UIDVALIDITY, import status, last completed UID, total message count, processed count, failed count and timestamps.
+- Historical import is resumable. bounce_mailbox_imports stores the mailbox UIDVALIDITY, import status, last completed UID, total message count, processed count, failed count and timestamps. The total message count is refreshed from the current INBOX UID list on every scan invocation, so messages arriving during historical import increase the discovered count without resetting the UID cursor or processed/failed totals.
 - Message identity remains (inbox_id, UIDVALIDITY, UID) in bounce_processing. Processed/ignored messages are skipped; failed, pending and interrupted processing rows are retried.
 - Once the initial UID range is exhausted and retryable work is cleared, import status becomes completed. Subsequent scheduled scans select new UIDs above the stored cursor, still capped at 100 per invocation.
 - If UIDVALIDITY changes, the import state is reset for the new UID namespace; previous processing history remains keyed to the previous UIDVALIDITY.
