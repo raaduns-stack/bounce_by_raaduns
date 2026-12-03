@@ -1,0 +1,32 @@
+{
+  "name": "bounce-raaduns",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bounce management application for Raaduns",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "migrate": "node scripts/migrate.js",
+    "admin:create": "node scripts/create-admin.js",
+    "check": "node --check src/sender-oauth-router.js && node --check tests/sender-oauth-router.test.js && node --check app.js && node --check server.js && node --check scripts/migrate.js && node --check scripts/create-admin.js && node --check src/bounce-engine.js && node --check src/imap-scanner.js && node --check src/imap-batch.js && node --check src/mailbox-crypto.js && node --check src/mailbox-router.js && node --check src/subscriber-suppression.js && node --check src/bounce-records.js && node --check src/admin-pages.js && node --check src/navigation.js && node --check src/sender-crypto.js && node --check src/sender-account-router.js && node --check src/sender-dns.js && node --check tests/sender-dns.test.js && node --check src/sender-domain-router.js && node --check tests/sender-crypto.test.js && node --check tests/sender-account-validation.test.js && node --check tests/sender-account-router.test.js && node --check tests/sender-bounce-link.test.js && node --check tests/sender-domain-router.test.js && node --check tests/bounce-records-modal.test.js && node --check tests/admin-pages.test.js && node --check tests/navigation.test.js && node --check public/bounce-records.js && node --check public/mailbox-wizard.js && node --check public/sender-account-form.js && node --check src/log-retention.js && node --check src/log-retention-router.js && node --check tests/log-retention.test.js && node --check tests/log-retention-router.test.js && node --check tests/workspace-foundation.test.js && node --check src/campaign-router.js && node --check tests/campaign-router.test.js && node --check src/dashboard-router.js && node --check public/dashboard.js && node --check tests/dashboard-router.test.js && node --check src/campaign-csv.js && node --check public/campaign-csv.js && node --check tests/campaign-csv.test.js && node --check src/campaign-db-sources.js && node --check tests/campaign-db-sources.test.js && node --check public/campaign-db-sources.js",
+    "test": "node tests/bounce-engine.test.js && node tests/imap-scanner.test.js && node tests/imap-message-ack.test.js && node tests/imap-import-flow.test.js && node tests/bounce-records.test.js && node tests/bounce-records-modal.test.js && node tests/subscriber-suppression.test.js && node tests/mailbox-verification.test.js && node tests/navigation.test.js && node tests/admin-pages.test.js && node tests/log-retention.test.js && node tests/log-retention-router.test.js && node tests/workspace-foundation.test.js && node tests/sender-crypto.test.js && node tests/sender-account-validation.test.js && node tests/sender-account-router.test.js && node tests/sender-oauth-router.test.js && node tests/sender-bounce-link.test.js && node tests/sender-domain-router.test.js && node tests/sender-dns.test.js && node tests/campaign-router.test.js && node tests/dashboard-router.test.js && node tests/campaign-csv.test.js && node tests/campaign-db-sources.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@postalsys/bounce-classifier": "3.1.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^18.0.10",
+    "email-bounce-parser": "2.0.0",
+    "express": "^5.3.0",
+    "express-mysql-session": "^3.0.3",
+    "express-rate-limit": "^8.7.5",
+    "express-session": "^1.19.0",
+    "helmet": "^8.3.0",
+    "imapflow": "2.12.2",
+    "mailparser": "3.15.1",
+    "mysql2": "^3.26.0",
+    "node-cron": "4.6.0"
+  }
+}

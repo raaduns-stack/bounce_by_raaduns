@@ -1,0 +1,25 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { MAX_BYTES, MAX_ROWS, parseCsv, normalizeEmail, normalizeMapping, mapRecords, safeFileName } = require('../src/campaign-csv');
+
+const parsed = parseCsv('\uFEFFEmail,Full Name,Phone\r\nAlice@example.com,"Alice, A.",+100\r\nBOB@example.com,"Bob\nB.",+200\r\n');
+assert.deepEqual(parsed.headers, ['Email', 'Full Name', 'Phone']);
+assert.equal(parsed.records.length, 2);
+assert.equal(parsed.records[0].values[1], 'Alice, A.');
+assert.equal(parsed.records[1].values[1], 'Bob\nB.');
+assert.equal(parsed.byteLength, Buffer.byteLength('\uFEFFEmail,Full Name,Phone\r\nAlice@example.com,"Alice, A.",+100\r\nBOB@example.com,"Bob\nB.",+200\r\n'));
+assert.equal(normalizeEmail(' ALICE@EXAMPLE.COM '), 'alice@example.com');
+assert.equal(normalizeEmail('bad address'), null);
+const mapping = normalizeMapping(parsed.headers, { email:'Email', name:'Full Name', phone:'Phone' });
+const mapped = mapRecords(parsed, mapping);
+assert.deepEqual(mapped.map(item => item.eligibility), ['eligible', 'eligible']);
+assert.deepEqual(mapRecords(parseCsv('email\na@example.com\nA@example.com\ninvalid\n'), { email:'email', name:'', phone:'' }).map(item => item.eligibility), ['eligible','duplicate','invalid']);
+assert.throws(() => normalizeMapping(parsed.headers, { email:'missing' }), /not present/);
+assert.throws(() => parseCsv('email\n"unterminated'), /unterminated/);
+assert.throws(() => parseCsv('email,email\na,b'), /duplicate column/);
+assert.throws(() => parseCsv('email,name\na,b,c'), /more columns/);
+assert.throws(() => parseCsv('email\n' + 'a'.repeat(MAX_BYTES)), /5 MB/);
+assert.equal(MAX_ROWS, 10000);
+assert.equal(safeFileName('../../customer list.csv'), 'customer_list.csv');
+assert.equal(safeFileName('payload.exe'), 'audience.csv');
+console.log('Campaign CSV parser, limits, mapping, normalization and deduplication tests passed.');

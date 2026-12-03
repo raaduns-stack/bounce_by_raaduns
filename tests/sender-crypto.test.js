@@ -1,0 +1,18 @@
+'use strict';
+const assert = require('node:assert/strict');
+process.env.SENDER_ENCRYPTION_KEY = 'a'.repeat(64);
+const { encryptSenderSecret, decryptSenderSecret } = require('../src/sender-crypto');
+const first = encryptSenderSecret('smtp-secret-value');
+const second = encryptSenderSecret('smtp-secret-value');
+assert.notEqual(first.iv, second.iv, 'each encryption uses a fresh IV');
+assert.notEqual(first.data, 'smtp-secret-value');
+assert.equal(decryptSenderSecret(first), 'smtp-secret-value');
+assert.equal(decryptSenderSecret(JSON.stringify(first)), 'smtp-secret-value');
+const tampered = { ...first, data: Buffer.from('tampered').toString('base64') };
+assert.throws(() => decryptSenderSecret(tampered));
+assert.throws(() => encryptSenderSecret(''));
+assert.throws(() => encryptSenderSecret('x'.repeat(2049)));
+process.env.SENDER_ENCRYPTION_KEY = 'b'.repeat(64);
+assert.throws(() => decryptSenderSecret(first), 'a different key must not decrypt the envelope');
+process.env.SENDER_ENCRYPTION_KEY = 'a'.repeat(64);
+console.log('Sender credential encryption tests passed.');
