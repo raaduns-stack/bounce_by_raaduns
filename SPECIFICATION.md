@@ -997,6 +997,7 @@ The operator must be able to select one of the supported source categories:
 - Select a previously registered database connection and permitted table/view.
 - Select an internal system subscriber source exposed by an approved internal adapter.
 - Select a custom/third-party source only when a supported adapter has been installed and registered.
+
 A source configuration must show:
 - Source name and type.
 - Connection/adapter status.
