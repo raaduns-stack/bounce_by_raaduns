@@ -528,7 +528,7 @@ The production database currently contains 13 Sender-owned tables. The initial S
 | `sender_seed_test_runs` | Durable manual/scheduled seed-test run summaries |
 | `sender_seed_test_results` | Per-sender/per-recipient SMTP and mailbox-placement evidence |
 
-Credentials are stored as authenticated-encryption envelopes using the existing application encryption implementation. `SENDER_ENCRYPTION_KEY` is configured in the protected environment. SMTP verification fields are on `sender_accounts`; they are not a separate table. Migration `015_sender_smtp_verification.sql` is applied in production, although its file is currently untracked in Git; see Sections 28.4 and 28.7.
+Credentials are stored as authenticated-encryption envelopes using the existing application encryption implementation. `SENDER_ENCRYPTION_KEY` is configured in the protected environment. SMTP verification fields are on `sender_accounts`; they are not a separate table. Migration `015_sender_smtp_verification.sql` is applied in production and is now tracked in the `main` repository baseline; see Sections 28.4 and 28.7.
 
 Do not create another source registry or protocol-specific duplicate table without a schema review and CTO approval. `bounce_inboxes` remains separately owned by Bounce and stores inbound IMAP credentials; it is not the outbound Sender Accounts table.
 
@@ -566,7 +566,7 @@ The dated implementation notes in this subsection are retained as change history
 - Google and Microsoft OAuth authorization routes and token-handling code exist, but `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `MICROSOFT_OAUTH_CLIENT_ID` and `MICROSOFT_OAUTH_CLIENT_SECRET` are absent from the protected production environment. Real provider authorization is therefore not operational.
 - SMTP connection verification is implemented using Nodemailer's `transporter.verify()` authentication/connection check. It does not send a test email. The administrator-triggered action records Passed/Failed, UTC timestamp, sanitized diagnostic and a configuration/credential fingerprint. Changes to connection-critical settings invalidate verification; enabling an SMTP account requires a current Passed result and matching fingerprint.
 - Migration `015_sender_smtp_verification.sql` is applied. Current database states: 1 Passed, 1 Failed and 6 Not Tested. Two of the three currently enabled SMTP accounts remain Not Tested; these are legacy enabled records that predate the new verification gate. New enable operations are guarded. Do not silently pause or reconfigure existing accounts as part of documentation work.
-- The SMTP verification code is present in the production source tree and was loaded by the active application process (the process started after the updated router file timestamp). The migration file remains untracked and the implementation changes remain uncommitted; see Section 28.7.
+- The SMTP verification code is present in the production source tree and was loaded by the active application process (the process started after the updated router file timestamp). The migration, implementation, UI asset and regression tests are now committed and pushed to `main`; see Section 28.7.
 
 **Domains, IPs and health**
 
@@ -833,7 +833,7 @@ Campaign also has zero rows in `campaign_source_credentials`, `campaign_stages` 
 6. Provision `CAMPAIGN_SOURCE_ENCRYPTION_KEY` before registering external Campaign database sources.
 7. Obtain usable MxToolbox network quota and conclusive Abusix evidence before interpreting blacklist status as clear/listed.
 8. Generate immutable Sender health reports; the current report table is empty.
-9. Reconcile and commit the applied-but-untracked migration 015 with its corresponding source and tests before Git push.
+9. Resolved 2026-12-04: migration 015 and its corresponding implementation, UI asset and tests are committed and pushed to `main`; the production working tree is clean and tracks `origin/main`.
 10. Implement Query Mode and Advanced n8n Integration only within the approved Campaign architecture and CTO decision gates.
 
 ### 28.8 Change boundary
@@ -1903,4 +1903,4 @@ The following remain subsequent implementation work and must not be represented 
 - Abusix uses the configured combined DNSBL adapter. MxToolbox performs a Usage preflight and is skipped when NetworkRequests has reached NetworkMax, when the quota is zero, or when quota cannot be verified. Skipped checks are persisted as Unavailable, not Not listed. The scheduler does not repeatedly consume exhausted quota with blacklist lookups.
 - Provider results retain source, asset, timestamp, trigger, summary and structured response evidence. The Blacklist Monitoring source panel lists the two approved providers and the history presentation exposes provider summary and available response details.
 - No automatic sender suspension, route changes, SMTP connections, outbound email, DNS changes or Campaign execution are introduced. No new database migration is required.
-- The schedule is registered in the active production `server.js` process. The latest persisted provider run is 2026-12-04 01:30 UTC: Abusix has four Unknown results; MxToolbox has three Unavailable and three Unknown results. No confirmed Listed or Not listed result was produced. The MxToolbox account quota and Abusix evidence state remain blockers to a conclusive provider result. The schedule does not imply that either provider has returned a clean verdict. The adapter/scheduler source is part of the committed `main` baseline at the current audit snapshot. The separate uncommitted changes listed in Section 28.7 include the SMTP verification and seed-mailbox UI work; reconcile those changes before the next push. No automatic suspension or sender changes are enabled.
+- The schedule is registered in the active production `server.js` process. The latest persisted provider run is 2026-12-04 01:30 UTC: Abusix has four Unknown results; MxToolbox has three Unavailable and three Unknown results. No confirmed Listed or Not listed result was produced. The MxToolbox account quota and Abusix evidence state remain blockers to a conclusive provider result. The schedule does not imply that either provider has returned a clean verdict. The adapter/scheduler source is part of the committed `main` baseline at the current audit snapshot. The SMTP verification and seed-mailbox UI work was reconciled and pushed to `main` on 2026-12-04; the production working tree matches `origin/main`. No automatic suspension or sender changes are enabled.
