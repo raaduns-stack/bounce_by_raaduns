@@ -16,8 +16,9 @@ assert.throws(() => validateIp({ ip_address:'203.0.113.1', ip_type:'private' }))
   const db = {
     async query(sql) {
       if (sql.includes('FROM sender_accounts')) return [[{ id:2, name:'Primary SMTP', sender_email:'mail@example.test', status:'paused' }]];
-      if (sql.includes('FROM sender_domains')) return [[{ id:3, domain:'example.test', sender_account_id:2, verification_status:'unknown', account_name:'Primary SMTP' }]];
-      if (sql.includes('FROM sender_ip_addresses')) return [[{ id:4, ip_address:'203.0.113.7', sender_account_id:2, domain_id:3, ip_type:'dedicated', verification_status:'unknown', account_name:'Primary SMTP', domain:'example.test' }]];
+      if (sql.includes('FROM sender_domains')) return [[{ id:3, domain:'example.test', account_count:1, account_names:'Primary SMTP · mail@example.test', verification_status:'unknown' }]];
+      if (sql.includes('FROM sender_ip_addresses')) return [[{ id:4, ip_address:'203.0.113.7', sender_account_id:2, domain_id:3, ip_type:'discovered', verification_status:'unknown', notes:'DNS-discovered SMTP endpoint candidate', account_name:'Primary SMTP', domain:'example.test' }]];
+      if (sql.includes('FROM sender_domain_dkim_selectors')) return [[]];
       throw new Error('Unexpected query: ' + sql);
     },
     async execute() { throw new Error('Unexpected execute'); }
@@ -43,7 +44,25 @@ assert.throws(() => validateIp({ ip_address:'203.0.113.1', ip_type:'private' }))
     assert.ok(html.includes('example.test'));
     assert.ok(html.includes('203.0.113.7'));
     assert.ok(html.includes('Primary SMTP'));
-    assert.ok(html.includes('Unknown'));
+    assert.ok(html.includes('1 linked sender account'));
+    assert.ok(html.includes('Add a domain manually'));
+    assert.ok(html.includes('DNS resolved'));
+    assert.ok(html.includes('domain-ip-list'));
+    assert.ok(!html.includes('Register sending IP'));
+    assert.ok(!html.includes('id=\"ip-inventory\"'));
+    assert.ok(html.includes('Authentication records'));
+    assert.ok(!html.includes('>Details</a>'));
+    assert.ok(html.includes('<details class="domain-details"'));
+    assert.ok(html.includes('data-domain-edit=\"3\"'));
+    assert.ok(html.includes('disabled title='));
+    assert.ok(html.includes('Add selector'));
+    assert.ok(html.includes('domain-add-panel'));
+    assert.ok(html.includes('manual-domain-panel\" hidden'));
+    assert.ok(html.includes('data-toggle-panel=\"manual-domain-panel\"'));
+    assert.ok(html.includes('DNS-discovered SMTP endpoint candidate') === false);
+    assert.ok(html.includes('DNS resolved'));
+    const script=await fetch('http://127.0.0.1:'+address.port+'/sender/domains/ui.js');
+    assert.equal(script.status,200); assert.ok((await script.text()).includes('data-toggle-panel'));
     console.log('Sender domain/IP validation and inventory rendering tests passed.');
   } finally {
     await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));

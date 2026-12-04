@@ -3,7 +3,7 @@
 **Status:** Approved baseline  
 **Owner:** CTO  
 **Engineering owner:** Lead Engineer  
-**Last updated:** 2026-12-02  
+**Last updated:** 2026-12-04
 **This document is the source of truth for product scope and technical decisions.**
 
 ## 1. Purpose
@@ -500,9 +500,10 @@ The additive initial Sender schema was applied to the production MySQL database 
 
 - `sender_accounts` — sender identity, transport/provider type, connection metadata, status and ownership.
 - `sender_credentials` — encrypted secrets/tokens linked to a sender account, with key version/rotation metadata; never store plaintext credentials.
-- `sender_domains` — registered sending domains and verification metadata.
+- `sender_domains` — unique sending-domain inventory and verification metadata.
+- `sender_domain_accounts` — many-to-many associations between a unique sending domain and all Sender Accounts using it.
 - `sender_ip_addresses` — registered sending IPs and their sender/domain associations.
-- `sender_seed_mailboxes` — authorised diagnostic recipients and supported inspection configuration.
+- `sender_seed_mailboxes` — legacy manually registered diagnostic recipient table. The approved automatic seed pool is derived from enabled `sender_accounts`; do not require duplicate manual registration.
 - `sender_integrations` — validated third-party provider configuration and encrypted credentials where required.
 - `sender_health_checks` — individual check executions, status, timestamps and structured evidence references.
 - `sender_blacklist_checks` — source-specific listing results and exact-match evidence.
@@ -515,20 +516,22 @@ Avoid creating a separate table for every protocol or check type until actual pr
 - Preserve all existing Bounce tables, routes, scanner, scheduler, historical imports, subscriber suppression, retention policies and audit history. Sender work is additive.
 - Reuse shared authentication/session/audit infrastructure; do not create duplicate login systems or a second database connection pool without a demonstrated need.
 - The module switcher, independent Sender navigation/dashboard shell and Campaign placeholder routes are deployed and active following the CTO-authorised production service restart on 2026-12-02. Health endpoint and authenticated route redirects were verified after restart.
-- Migration `009_sender_management.sql` is applied. It created the nine `sender_*` tables listed in Section 26.6. No sender accounts, credentials, domains, seed mailboxes, integrations, health checks or reports were populated by this migration.
+- Migration `009_sender_management.sql` is applied. It created the Sender-owned tables listed in Section 26.6. Migration `010_seed_mailbox_testing.sql` adds durable seed-test run and per-sender/per-recipient evidence tables. The automatic seed pool is derived from enabled sender accounts; it is not populated by manually duplicating sender addresses into `sender_seed_mailboxes`.
 - Pre/post migration verification on 2026-12-02 confirmed the existing Bounce baseline remained unchanged at 4 inboxes, 12,207 processing rows, 12,207 bounce rows, 1,345 suppression rows and 146 scan runs.
 - The pre-migration database backup is stored at `backup/pre-009-sender-management-20261202.sql.gz`; source-file backups are also kept under `backup/`.
 - Syntax checks and the complete existing test suite, including workspace navigation/foundation tests, passed after implementation.
 - Stage 2 Domains & IPs is tested and deployed on 2026-12-02: authenticated domain/IP inventory CRUD, sender-account and domain associations, server-side domain/IPv4/IPv6 validation, duplicate checks, CSRF protection and audit events. New assets default to verification status unknown; no DNS, reverse-DNS, reachability, blacklist or deliverability probes are performed. No new database migration was required because migration 009 already provides the required fields and relationships. Syntax checks, the full existing test suite and new domain/IP validation plus inventory-rendering tests passed before the production restart. The production service was restarted and health/authenticated-route checks were completed.
+- Sender domain auto-discovery and IP endpoint candidate inventory (2026-12-03): Sender Account create/update derives the domain from the sender email address, creates the domain inventory record if absent, and synchronises the account association automatically. Multiple sender accounts can share one domain through `sender_domain_accounts`; the former `sender_domains.sender_account_id` is retained as a nullable legacy field but is no longer the active relationship. Existing sender identities are backfilled into the domain registry by migration `012_sender_domain_accounts.sql`; domain rows with linked accounts cannot be manually renamed or deleted, and deleting one account removes only its association while preserving the domain. Manual domain registration remains available only for exceptional domains without a Sender Account. When an SMTP host is configured, its DNS A/AAAA results are recorded as `ip_type=discovered`, `verification_status=unknown` endpoint candidates associated with the account/domain. These are not asserted to be the actual outbound source IP and cannot be manually promoted by the discovery process; administrator-confirmed sending IPs remain separate manual records. Candidate entries are refreshed when the SMTP account configuration is saved. Provider-managed OAuth identities without an SMTP hostname do not generate endpoint candidates. No SMTP connections or email sends are performed.
 - Stage 3 DNS & Authentication Engine is implemented, tested and deployed on 2026-12-02: authenticated, CSRF-protected, administrator-triggered read-only DNS checks for SPF, DKIM and DMARC on registered sending domains. DKIM selector is explicitly supplied by the administrator because it cannot be reliably discovered from the domain alone. SPF duplicate-record detection, DMARC policy structure checks, DKIM public-key/revocation checks and DKIM CNAME indirection are supported. Results distinguish pass, missing/warning, invalid/fail and transient/unknown; unavailable DNS is never treated as pass. Each run is recorded in `sender_health_checks` with structured evidence and retained as the domain `dns_evidence` snapshot; the latest result is shown in the Domains & IPs registry. No schema migration was required. No DNS changes, SMTP tests, message sends, SPF/DKIM alignment claims, reverse-DNS checks, blacklist lookups, scheduled checks or automatic sender suspension are enabled. Unit and route tests use mocked DNS responses and do not depend on live provider accounts.
 - Provider-first Sender Accounts UX update (2026-12-02): the registration page presents provider choices before connection fields. Gmail/Google Workspace and Microsoft 365 are OAuth-first; SMTP manual configuration remains available only as an explicit legacy/manual fallback. Amazon SES, SendGrid, Mailgun, Brevo and custom SMTP/API configuration remain available as credential/configuration identities until their sending adapters are separately implemented. No provider API calls or outbound messages are activated by this UI.
 - Stage 1 Sender Accounts is implemented and deployed on 2026-12-02: authenticated account CRUD, SMTP/provider identity metadata, paused-by-default registration, explicit enable/pause, deletion, CSRF protection, audit events and AES-256-GCM credential encryption using a dedicated `SENDER_ENCRYPTION_KEY`. The encryption key is stored in the restricted application `.env` file and its protected backup; credential values are never returned to the UI or audit log. The database stores versioned authenticated-encryption envelopes in `sender_credentials.encrypted_payload`. Changing transport requires a replacement credential; enabling requires a saved credential. SMTP/provider connectivity tests and sending are not part of this stage. Syntax checks, the full test suite, mocked route tests and a rolled-back MySQL encrypted credential write/read test passed.
 - Gmail and Microsoft 365 OAuth implementation (2026-12-02): Sender Accounts now has server-side OAuth 2.0 authorization-code routes for Google Gmail API and Microsoft Graph, with PKCE S256, session-bound random state, ten-minute state expiry, exact callback validation, provider identity verification against the entered sender address, mail-send scopes, encrypted refresh-token storage using the existing SENDER_ENCRYPTION_KEY, refresh-token rotation support, and paused-by-default account creation/reconnection. Google requests offline access and consent; Microsoft requests offline_access, User.Read and Mail.Send. Callback routes are /sender/accounts/oauth/google/callback and /sender/accounts/oauth/microsoft/callback. Configure GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, optional GOOGLE_OAUTH_REDIRECT_URI, MICROSOFT_OAUTH_CLIENT_ID, MICROSOFT_OAUTH_CLIENT_SECRET, optional MICROSOFT_OAUTH_TENANT_ID (defaults to common) and optional MICROSOFT_OAUTH_REDIRECT_URI in the protected application environment. Default callback URLs use https://bounce.raaduns.com. These provider credentials were not present in production at implementation time, so real provider authorization and end-to-end token exchange remain blocked until the CTO registers the OAuth applications and supplies credentials. The implementation does not send email; no sending adapter, campaign execution or provider SMTP/API test was enabled. OAuth refresh tokens are stored in the existing sender_credentials table as encrypted oauth_refresh_token envelopes; no schema migration was required. Automated tests use mocked provider responses and do not contact live provider accounts. Source implementation and tests are staged in the production tree; service restart and production activation have not yet been performed. OAuth application credentials are currently absent from the protected environment.
 - Optional Sender-to-Bounce mailbox integration (2026-12-02): the Sender Accounts form exposes the same optional Bounce checkbox for every SMTP or provider-API identity. When selected, the operator supplies separate IMAP host, port, security mode, username and mailbox password; SMTP credentials and provider API tokens are never reused as IMAP credentials. The application performs a read-only IMAP connection and INBOX open, then creates a separate bounce_inboxes record with is_enabled=0. Successful verification records the current configuration fingerprint and a passed status; failure is recorded with a redacted diagnostic and the inbox remains paused. Activation remains a separate action in Bounce Management. Existing Bounce tables, scanner, processing, suppression, imports and retention logic are not changed. Duplicate inbox identities are rejected. No outbound email is sent. The integration uses the existing MAILBOX_ENCRYPTION_KEY and AES-256-GCM mailbox credential format.
-- Remaining work after Stage 1: approved provider adapters, DNS/authentication checks, blacklist integrations, seed-mailbox diagnostics, report generation and scheduling. Provider API accounts are identity/configuration records only until a provider adapter is separately implemented and validated. Build provider adapters behind a small common contract; keep IMAP retrieval and SMTP sending responsibilities distinct.
-- Do not run tests against live sender accounts or seed inboxes without explicit operational authorisation. Use controlled fixtures or designated test accounts.
+- Seed Mailbox end-to-end diagnostics (2026-12-04): every enabled Sender Account automatically becomes a seed recipient; paused/disabled accounts are excluded. Each enabled SMTP sender sends one uniquely identifiable, low-volume test message to every enabled seed recipient (N × N matrix). The recipient's separate Bounce IMAP configuration is used read-only to search INBOX, Spam/Junk and other available folders by exact Message-ID. Results retain sender, recipient, SMTP response, message ID, folder placement, evidence and timestamps in `sender_seed_test_runs` and `sender_seed_test_results`; every run has expandable per-message history. Missing/unverified IMAP is `Awaiting IMAP Configuration`; no SMTP acceptance is represented as inbox delivery. Daily schedule defaults to 02:45 UTC (`SENDER_SEED_CRON`); administrator-triggered manual runs are available at `/sender/seeds`. Production currently has four enabled SMTP sender accounts, each with a separately verified IMAP inbox; the configured matrix is 16 messages per run. No live seed test run has yet been executed. SMTP sending is implemented through Nodemailer. Non-SMTP/provider API sending adapters remain explicitly unsupported and are recorded as such, not simulated. Seed inspection does not activate Bounce scanning or alter Bounce-owned records. Migrations 010 and 014 are applied; migration 014 preserves test history when a sender account is deleted by nulling its live foreign-key reference while retaining sender/recipient email snapshots. Automated tests and the full existing suite passed; the production service has been restarted and health/authentication-route checks passed.
+- Remaining Sender work: provider sending adapters for non-SMTP identities, report generation/snapshot scheduling, SMTP connectivity diagnostics independent of seed delivery, and confirmed outbound-IP/reverse-DNS diagnostics. DNS authentication checks and the Sender Health dashboard are implemented. Build provider adapters behind a small common contract; keep IMAP retrieval and SMTP sending responsibilities distinct.
+- Seed mailbox diagnostics are CTO-authorised only within the low-volume sender-to-enabled-seed matrix defined above. Other live sender checks, diagnostic destinations outside that pool, bulk sending, automatic route enforcement and campaign execution remain separate approval gates. Use controlled fixtures for automated tests.
 - Campaign Management foundation and CSV Standard Configuration are deployed under the authenticated application shell. Migration 010 and six Campaign-owned tables are applied. Registered database/internal/custom source adapters, Query Mode execution and n8n execution remain subsequent stages.
-- Live sender checks, diagnostic emails, automatic route enforcement and campaign execution are separate approval gates. Back up only under the project `backup/` directory.
+- Other live sender checks, external diagnostic destinations, automatic route enforcement and campaign execution remain separate approval gates. Back up only under the project `backup/` directory.
 
 
 
@@ -699,7 +702,7 @@ The package manifest declares Node `>=20`. The historical runtime snapshot in Se
 | Sender Management workspace | Foundation deployed | Independent navigation/dashboard and `sender_*` schema |
 | Sender Accounts | Implemented | `src/sender-account-router.js`; account CRUD and encrypted credentials |
 | Sender Domains & IPs | Implemented | `src/sender-domain-router.js`; inventory/association management |
-| Sender Health Checks | Foundation only | Navigation exists; no live health-check records were present at audit time |
+| Sender Health Checks | Implemented | `src/sender-health-router.js`; live account/domain/IP overview, DNS recheck action, evidence cards and recent health history |
 | Campaign Management | Foundation and CSV Standard Configuration deployed | Authenticated Campaign router, six `campaign_*` tables and non-sending workspace; CSV upload/preview/import and immutable recipient ledger are deployed; registered database sources, Query Mode and n8n remain unimplemented |
 
 Campaign Management is governed by the CTO-approved three-module architecture in Section 27. The authenticated foundation and CSV-based Standard Configuration import are deployed. Registered database/internal/custom source adapters, Query Mode execution and Advanced n8n Integration remain subsequent implementation stages.
@@ -762,7 +765,7 @@ Test results are point-in-time evidence and must be rerun after code changes.
 1. Active application Node runtime is v24.6.0, while the historical specification snapshot records v22.23.3. The interactive shell's default Node is v22.23.3; the active application process uses v24.6.0.
 2. The prior description of Campaign Management as awaiting functional scope approval is superseded by the CTO's 2026-12-02 approval of the three-module architecture recorded in Section 27.
 3. Campaign foundation, migration 010 and CSV-based Standard Configuration import are deployed. Registered database sources, Query Mode and n8n remain unimplemented.
-4. Sender Health is a foundation/navigation module; no Sender health-check rows were present at audit time.
+4. Sender Health was foundation-only at the 2026-12-02 audit snapshot. This discrepancy was resolved on 2026-12-03: the dedicated health dashboard now reads the live Sender inventory and persisted health evidence, with a protected manual DNS recheck action and recent-check history.
 5. At the initial baseline audit, the deployment Git directory had no configured remote or commit history and application files were reported untracked. This was resolved before Campaign foundation implementation: a protected source/database backup and local baseline commit `8ccf29f` were verified, and `origin` is configured. The 2026-12-02 combined release was selectively reconciled, tested and backed up; local backup folders and the stale `server.js.deploying` artifact were excluded from the release commit.
 
 ### 28.8 Change boundary and Campaign implementation gate
@@ -1666,3 +1669,166 @@ The following remain subsequent implementation work and must not be represented 
 - This is a DNS publication/structural check only. It does not prove SPF/DKIM alignment, message signing, sending authorization, inbox placement or DNS ownership. It does not change DNS, connect to SMTP, send email, run automatically or suspend sender routes.
 - Tests cover passing records, missing records, multiple SPF records, revoked DKIM, transient resolver failures, ENOTFOUND handling, DKIM CNAME indirection, CSRF, persistence and audit. No live production domain was queried during automated tests or deployment. At deployment verification, the Sender domain registry contained zero domains; live provider-specific DNS verification therefore awaits administrator registration of a sending domain and its DKIM selector.
 - Backups for modified source, tests, package manifest, server entry and specification are stored under `backup/` with suffix `.pre-dns-auth-20261202`.
+
+
+### 30.11 Sender Domain Auto-Discovery & IP Candidate Inventory — 2026-12-03
+
+**Status:** Deployed to production on 2026-12-03 after applying migration `012_sender_domain_accounts.sql`, reconciling existing Sender Accounts, running SMTP endpoint DNS candidate discovery, passing syntax checks and the complete automated test suite, and restarting the production service.
+
+- Added `src/sender-infrastructure.js` to derive and validate a canonical domain from each Sender Account email address, create the domain inventory record idempotently, and maintain the many-to-many account/domain association. When a sender email changes, only that account's previous association is removed; the old domain record remains available for other accounts and historical DNS evidence.
+- Added additive migration `012_sender_domain_accounts.sql` to create the indexed `sender_domain_accounts` relation, migrate existing legacy domain/account links, discover domains for existing sender identities and backfill all account associations. The legacy `sender_domains.sender_account_id` column is retained but cleared after migration. Production migration `012_sender_domain_accounts.sql` is applied; the eight existing Sender Accounts were reconciled into eight unique domains and eight domain/account associations.
+- Sender Account creation and update now synchronise domain associations inside the existing account transaction. Domain health remains domain-scoped and is not duplicated per mailbox.
+- SMTP host DNS A/AAAA results are stored as `sender_ip_addresses.ip_type='discovered'` with `verification_status='unknown'` and an explicit note that the address is an SMTP endpoint candidate, not a confirmed outbound source IP. DNS lookup failure produces no candidate and does not block saving the Sender Account. Candidates are refreshed when that SMTP configuration is saved. OAuth/API accounts without a configured SMTP hostname do not create candidates.
+- Domain registry groups all associated sender identities under one domain. Domain rename/delete is blocked while sender identities are associated. Manual domain registration is retained only as an exception for domains not represented by Sender Accounts. Discovered IP candidates are read-only and cannot be deleted/edited as if they were confirmed sending IP assets.
+- Tests cover domain extraction, canonicalisation, association replacement, multiple accounts per domain, IPv4/IPv6 candidate discovery, resolver failure, candidate persistence, Sender Account transaction integration and inventory rendering. `npm run check` and the complete `npm test` suite passed before deployment.
+- No SMTP connection, provider API call, email send, DNS modification, Bounce table or processing change is included.
+
+
+### 30.12 Sender Domain Authentication UX & DKIM Selector Registry — 2026-12-03
+
+**Status:** Deployed to production on 2026-12-03 after applying migration `013_sender_domain_dkim_selectors.sql`, passing the complete syntax and automated test suites, and restarting the production service.
+
+- Reworked `/sender/domains` as a domain-first authentication operations dashboard with a compact hero, posture metrics, one card per unique sending domain, grouped Sender Account identities, independent SPF/DKIM/DMARC status indicators, last-check timestamps, and expandable authentication details.
+- Manual domain registration and manual sending-IP registration are hidden behind explicit actions; both remain exceptional workflows rather than the primary page content.
+- Domain operational notes can be edited for automatically discovered domains without renaming or removing their Sender Account-derived identity. A domain with active Sender Account associations cannot be deleted. Unlinked manually registered domains can be deleted.
+- Added `sender_domain_dkim_selectors`, storing provider, selector, optional associated Sender Account, latest status and evidence per selector. One domain can hold multiple selectors for different providers. Selectors are unique per domain. Production migration `013_sender_domain_dkim_selectors.sql` is applied.
+- Added nullable `selector_id` to `sender_health_checks`, retaining per-selector DNS check history. Removing a selector does not delete historical health-check evidence; the selector foreign key is set null.
+- DNS checks now run against a saved selector record. SPF and DMARC are checked at the domain level; DKIM is checked using the selected provider selector. Results are stored per selector and in health-check history.
+- Added authenticated, CSRF-protected selector create/remove, domain-note update, and selector-specific DNS check routes with audit events.
+- Discovered SMTP endpoint candidates remain read-only and clearly distinguished from manually registered outbound IP assets. No SMTP connections, outbound messages, DNS changes, reverse-DNS checks, blacklist checks or automatic suspension are introduced.
+- UI uses responsive domain cards, expandable details, compact provider selector rows, inline metadata editing and clear Unknown/Pass/Fail states.
+
+
+### 30.13 Sender DNS Auto-Discovery on Account Save — 2026-12-03
+
+**Status:** Deployed to production on 2026-12-03; syntax checks, complete automated tests and post-restart health check passed.
+
+- Added `src/sender-discovery.js` as a dedicated discovery orchestration service. It is invoked asynchronously after a Sender Account create/update transaction commits; account-save latency and success are independent of DNS resolver availability.
+- Uses the existing Node.js `node:dns/promises` resolver and the maintained `src/sender-dns.js` record checks. No separate operating system, DNS daemon, external scanner or third-party package is required.
+- Automatically checks domain SPF and DMARC records. For every DKIM selector already registered for that domain, it checks the selector's TXT/CNAME-backed public-key record and updates selector status/evidence. DKIM remains `Unknown`/unconfigured where no provider selector is registered; selectors are not guessed.
+- Refreshes SMTP A/AAAA endpoint candidates for associated SMTP accounts and retains the explicit distinction between an endpoint candidate and a confirmed outbound source IP. Provider API identities without SMTP hostnames do not produce endpoint candidates.
+- Persists domain discovery evidence in `sender_domains.dns_evidence`, an aggregate `sender_health_checks` row with `check_type='dns_discovery'`, and per-selector `dns_authentication` history. Existing selector history and account/domain associations are preserved.
+- Discovery is read-only and does not connect to SMTP, authenticate to a provider, send email, alter DNS, or change Sender Account status. Temporary resolver errors remain `unknown`; missing records are not treated as passing. The initial trigger is a detached in-process task after the account transaction commits; it is not a durable job queue, so a process interruption before execution can defer discovery until the account is saved again or a selector check is manually run.
+- Provider-specific DKIM selector and confirmed outbound IP retrieval is not included in this stage. Existing Gmail/Microsoft OAuth permissions are for mail sending and do not by themselves grant provider-domain administration access. Such adapters require provider-specific admin/API scopes and credentials, separately validated against provider documentation.
+- `mailauth` is not used for this account-creation discovery path: its `authenticate()` API validates SPF/DKIM/DMARC against an actual raw message plus SMTP envelope/IP context. No message exists at account-creation time, so invoking it with synthetic data would produce misleading results. Static DNS discovery correctly uses the existing resolver and record-specific checks.
+- Verification: dedicated mocked discovery tests cover SPF, DMARC, DKIM selector checks, evidence/history persistence and SMTP endpoint candidate refresh. `npm run check` and the complete `npm test` suite passed. Production user service restarted successfully; `/health` returned HTTP 200 with `status=ok` and `database=connected`. No production Sender Account was created or modified as a test.
+- No scheduled periodic DNS monitor, DNS change alert, provider API integration or sending capability is introduced.
+
+
+### 30.14 Sender Domain Cards — Inline IP Associations — 2026-12-03
+
+**Status:** Implemented and deployed to production on 2026-12-03.
+
+- Associated IP records are displayed directly inside their matching sending-domain card; the separate IP inventory table and its standalone registration control are removed from the page.
+- SMTP endpoint candidates show a green `DNS resolved` indicator only when the saved discovery evidence identifies a DNS-discovered candidate. The label explicitly describes hostname DNS resolution and does not claim confirmed outbound sending identity or deliverability health.
+- Registered IP records remain visible in the same domain card with their verification status. Domains without associated IP records display `No IP endpoint discovered`.
+- IP records remain stored in `sender_ip_addresses`; SMTP discovery and account/domain associations are unchanged. No IP records, DNS records, sender credentials, sending behaviour or Bounce processing were modified.
+- The card layout is now the primary place to inspect domain-associated IP endpoints; no separate IP inventory panel is rendered.
+- CSS asset version advanced to `20261203-03` to avoid stale browser cache.
+
+
+### 30.15 Domain and IP Creation Actions — Visible Inventory Header — 2026-12-03
+
+**Status:** Implemented and deployed to production on 2026-12-03.
+
+- `Add domain` and `Add IP` actions are displayed in the Sending Domains inventory heading, alongside the domain count.
+- Both actions reveal their existing forms inline at the top of the inventory; forms are collapsed by default and automatically open when editing an existing record.
+- Removed the previous bottom-of-inventory Add domain action.
+- The existing IP registration validation, CSRF protection, audit behavior, and confirmation requirement remain unchanged.
+- Responsive header layout and CSS cache version `20261203-04`.
+
+
+### 30.16 Remove Redundant Domain Card Details Action — 2026-12-03
+
+**Status:** Implemented and deployed to production on 2026-12-03.
+
+- The former `Details` link only navigated to the card's native Authentication records disclosure; it did not expose a separate detail view or additional data.
+- Removed the redundant Details action. The native `Authentication records` disclosure remains the single control for expanding SPF/DMARC evidence, DKIM selector management, and operational notes.
+- No routes, DNS checks, records, or business logic changed.
+
+
+### 30.17 Sender Health Checks Workspace — 2026-12-03
+
+**Status:** Implemented and deployed to production on 2026-12-03.
+
+- Replaced the generic Sender Health placeholder with a dedicated authenticated health dashboard using the Domains & IPs design system: dark hero, compact inventory metrics, responsive cards, neutral evidence states, and consistent navigation.
+- The page reads Sender Accounts, Sending Domains, associated IP endpoint records, `sender_health_checks` history and latest persisted DNS evidence. It displays account enabled/paused configuration separately from actual diagnostic health.
+- Domain cards show the latest stored SPF, DKIM selector and DMARC result, associated IP records, account associations and last-check timestamp. Missing evidence remains Unknown/Not checked; an absent DKIM selector is Not configured.
+- Added administrator-triggered `POST /sender/health/dns/recheck`, protected by shared authentication and CSRF. It reuses `discoverSenderDomain` for up to 50 registered domains, persists results in existing domain evidence and `sender_health_checks`, refreshes discovered SMTP endpoint candidates, and writes an audit event. It does not send email, connect to SMTP, alter DNS or change Sender Account status.
+- Added a recent-check history table (latest 30 records), with asset, check type, status, summary and timestamps.
+- Explicitly documents unavailable diagnostics: SMTP connectivity, confirmed outbound source-IP identity, reverse DNS, blacklist lookups, seed-inbox placement and scheduled monitoring. These are not represented as passing or active.
+- No database migration or schema changes. No Bounce processing, suppression, scanner, retention or Campaign behavior changed.
+- Validation: route tests cover authenticated page rendering, evidence states, history, CSRF rejection and the manual recheck path using injected discovery; full syntax and test suites passed before production restart.
+
+
+### 30.17 Blacklist Monitoring Page — Evidence-First Inventory — 2026-12-03
+
+**Status:** Page and MxToolbox source integration deployed; live IP results remain Unknown because the configured MxToolbox account currently has zero network-request quota.
+
+- Replaced the generic `/sender/blacklists` workspace placeholder with an authenticated evidence-first monitoring page using the Domains & IPs / Health Checks design system.
+- Reads registered sending domains, registered IP assets, `sender_blacklist_checks` history (latest 100) and matching `sender_integrations` source records. No schema migration was required.
+- Displays source availability, complete registered asset inventory, source-specific historical results, exact asset identity and check timestamps. Missing or unavailable results remain Unknown; a DNS-resolved SMTP endpoint candidate is not represented as a confirmed outbound IP.
+- The page exposes administrator-triggered MxToolbox IP blacklist checks for verified IP assets and displays persisted source evidence. Provider quota failures remain Unknown.
+- No scheduled or bulk checks, no sender suspension or sending changes. Blacklist-based enforcement remains dry-run and separately gated by CTO approval.
+- Provider configuration and credentials are complete. The remaining gate is an MxToolbox plan with non-zero network lookup quota; automated schedules and enforcement remain separately unapproved.
+
+
+### 30.18 Health Checks ↔ Blacklist Evidence Integration — 2026-12-03
+
+**Status:** Shared read-only status presentation and MxToolbox integration deployed; provider network quota currently blocks live blacklist verdicts.
+
+- Health Checks now reads the latest source-specific `sender_blacklist_checks` records using the same persisted records displayed by Blacklist Monitoring. It does not create a second blacklist result store.
+- Domain cards show per-IP blacklist status and link directly to detailed Blacklist Monitoring. Listed takes precedence if any source reports an exact listing; Not listed is shown only when all latest source records for that IP are explicit clear/not-listed results; otherwise status is Unknown.
+- DNS-discovered SMTP endpoint candidates are not eligible by discovery alone. The CTO subsequently confirmed the three existing candidate IPs as correct and they were marked `verification_status='verified'`; verified records are eligible for the manual MxToolbox check. Unknown/unverified assets remain ineligible.
+- MxToolbox is the CTO-approved live blacklist provider and is configured in the protected service environment. The account currently reports `NetworkRequests=0` and `NetworkMax=0`; blacklist lookups are network requests, so the provider returns HTTP 429. Until a plan with network-request quota is enabled, checks cannot produce a blacklist verdict and remain Unknown, not Pass. No sender suspension is triggered.
+- No IP ownership challenge is required for the current inventory because the CTO explicitly attested that the three listed IPs are correct. The `verified` flag records this administrative attestation, not cryptographic proof.
+
+### 30.19 MxToolbox IP Blacklist Lookup — 2026-12-03
+
+**Status:** API adapter and administrator-triggered UI deployed; API key validated. Live blacklist verdicts are blocked by the current account plan having zero network-request quota.
+
+- Uses the official MxToolbox REST API `GET https://api.mxtoolbox.com/api/v1/lookup/blacklist/{ip}` with the API key in the `Authorization` header. The key is read only from `MXTOOLBOX_API_KEY`; it is never sent to the browser or stored in source control.
+- Blacklist Monitoring exposes a manual Check IP action for IP assets with `verification_status='verified'`. The CTO explicitly confirmed the three discovered SMTP endpoint IPs as correct; those records were administratively marked verified and are eligible. Unverified assets remain blocked server-side.
+- Results are normalized as Listed when the provider reports failed/listing checks; Not listed only when completed checks provide positive Passed evidence without timeouts; otherwise Unknown. Raw provider evidence and UID are retained in `sender_blacklist_checks` and linked `sender_health_checks` rows.
+- API requests are administrator-triggered; no scheduler, bulk requests, monitor subscriptions, automatic enforcement or sender suspension are enabled. On 2026-12-03, all three verified IP lookups returned HTTP 429. A subsequent authenticated `GET /api/v1/Usage` returned HTTP 200 with `DnsRequests=0`, `DnsMax=64`, `NetworkRequests=0`, `NetworkMax=0`, and both overage counters at zero. This confirms the API key is valid but the current plan has no network lookup allowance. All three persisted results remain Unknown; no Listed or Not listed conclusion is asserted. Do not retry until the account has an enabled network-request allowance.
+- IP `verification_status='verified'` is an administrative attestation state in the current inventory; it is not cryptographic proof of control. Do not mark an IP verified unless the administrator has confirmed it is assigned to their sending infrastructure. Optional future ownership challenge can use provider PTR plus forward-confirmed reverse DNS; not required for this initial simple flow.
+- Official API documentation: https://lookup.mxtoolbox.com/api/api-reference. Network blacklist lookups count against the account's `NetworkRequests` quota. The official Usage endpoint documents current consumption and plan maximums; HTTP 429 can mean either rate limiting or usage quota exceeded. Current observed `NetworkMax=0` is the blocker. The CTO must enable/upgrade a plan with network lookup allowance before the three checks are retried. No blind retries or automated polling.
+
+
+### 30.20 Abusix DNSBL integration — 2026-12-03
+
+**Status:** Provider adapter and authenticated manual IP lookup route implemented in the production working tree; restart and live DNS validation are pending CTO approval.
+
+- `src/sender-abusix.js` performs IPv4 lookups against Abusix `combined.mail.abusix.zone` using the protected `ABUSIX_DNSBL_API_KEY`. It accepts alphanumeric, underscore and hyphen key characters; the credential is never rendered, logged or persisted in application tables.
+- Blacklist Monitoring displays Abusix source configuration and exposes a CSRF-protected administrator-triggered check for IP assets marked `verification_status='verified'` only. IPv6, unverified assets and DNS-discovered candidates not attested as verified are rejected.
+- Each result is written to `sender_health_checks` and `sender_blacklist_checks` with provider-specific evidence, timestamp, status and response codes. Listed, clear, unavailable and unknown remain distinct; resolver failures never become a clean verdict.
+- MxToolbox remains configured but is not called by the Abusix route. Its exhausted network quota remains unchanged. No scheduler, automatic suspension, sender status change, SMTP test or outbound email is introduced.
+- The API key was found in `.env`; `.env` and a protected pre-permission backup were set to mode `600`, owned by the application account. No credential value is recorded here.
+- Offline adapter and page tests are required before restart. No live Abusix DNS query has been executed. Subscription permission for multi-tenant SaaS use must be confirmed against the selected Abusix plan/terms before production lookups are run.
+
+
+
+**Status:** Adapter and offline tests implemented in the working tree. Not deployed; no credentials configured and no live DNSBL query performed.
+
+- Added `src/sender-abusix.js` as the first provider adapter for the approved provider-independent blacklist architecture. It uses Node.js `dns.promises.resolve4`; no dependency, database migration, external HTTP API, or MxToolbox call is required.
+- Credential contract: protected service environment variable `ABUSIX_DNSBL_API_KEY`. The value is never written to source, database, browser output or logs. The adapter refuses to query when the key is absent or malformed.
+- Initial scope is verified IPv4 assets and Abusix's documented combined zone: `<reversed-ip>.<API-key>.combined.mail.abusix.zone`. The combined zone is described by Abusix as covering its spam, exploit and policy IP lists. Individual category decoding and additional Abusix zones are deliberately not asserted until the provider's current return-code documentation is verified.
+- A positive DNS answer is recorded as Listed with the raw response codes. NXDOMAIN/ENOTFOUND/ENODATA is treated as Not listed for this zone. Resolver errors and timeouts remain Unknown; missing credentials remain Unavailable. These states are not combined into a global clean verdict.
+- The adapter is currently a tested service module only. It is not mounted into the Blacklist Monitoring route, does not create database records, and does not perform a live lookup. Provider activation, UI action, persistence and operational query limits remain a subsequent integration step after credentials and licensed use are confirmed.
+- Abusix Guardian Mail product terms currently limit use to the customer's own mail-filtering/email-security infrastructure and internal purposes, with no resale or redistribution except as expressly permitted in an Order Form. The initial Bounce use must therefore remain restricted to RaaDuns-owned sending infrastructure unless Abusix expressly confirms the intended third-party/tenant use in writing.
+- MxToolbox remains unchanged and its DNS quota is not queried or consumed by this adapter. No scheduler, automatic suspension, sender status changes, or email sending is introduced.
+- Verification: offline unit tests cover IPv4 reverse lookup, query-name construction, invalid/missing credentials, listed response, clear NXDOMAIN response and inconclusive resolver failure. No external DNS query or production service restart is part of this preparation.
+
+**External references:** Abusix production zone overview and FAQ; Abusix Product-Specific Terms (effective 2026-07-13): https://abusix.com/legal/product-terms/ ; Abusix Guardian Mail pricing: https://abusix.com/pricing/ .
+
+
+
+### 30.21 Daily multi-provider blacklist monitoring — implementation pending activation — 2026-12-03
+
+- CTO direction: implement the two currently approved providers only: Abusix Mail Intelligence and MxToolbox. Do not add or advertise additional providers without CTO approval.
+- src/sender-reputation.js implements a provider-isolated daily assessment over Sender IP assets explicitly marked verification_status='verified'. It stores one source-specific sender_health_checks and sender_blacklist_checks record per provider/asset execution. Unverified assets are excluded.
+- The daily schedule is registered in server.js using SENDER_REPUTATION_CRON, default 30 2 * * * UTC (subject to the configured TZ). The five-minute Bounce scan and existing retention schedule remain unchanged. Manual administrator check routes remain available as overrides.
+- Abusix uses the configured combined DNSBL adapter. MxToolbox performs a Usage preflight and is skipped when NetworkRequests has reached NetworkMax, when the quota is zero, or when quota cannot be verified. Skipped checks are persisted as Unavailable, not Not listed. The scheduler does not repeatedly consume exhausted quota with blacklist lookups.
+- Provider results retain source, asset, timestamp, trigger, summary and structured response evidence. The Blacklist Monitoring source panel lists the two approved providers and the history presentation exposes provider summary and available response details.
+- No automatic sender suspension, route changes, SMTP connections, outbound email, DNS changes or Campaign execution are introduced. No new database migration is required.
+- Current implementation is staged in the production working tree and tests are being validated. Production service restart/activation is a separate CTO-directed step. The daily task has not been run against live providers as part of implementation testing.

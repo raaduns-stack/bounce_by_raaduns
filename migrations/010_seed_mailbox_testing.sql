@@ -1,0 +1,40 @@
+CREATE TABLE IF NOT EXISTS sender_seed_test_runs (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  trigger_type VARCHAR(24) NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'running',
+  senders_total INT UNSIGNED NOT NULL DEFAULT 0,
+  seed_mailboxes_total INT UNSIGNED NOT NULL DEFAULT 0,
+  tests_total INT UNSIGNED NOT NULL DEFAULT 0,
+  tests_completed INT UNSIGNED NOT NULL DEFAULT 0,
+  tests_failed INT UNSIGNED NOT NULL DEFAULT 0,
+  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  finished_at DATETIME NULL,
+  summary JSON NULL,
+  KEY idx_seed_runs_started (started_at),
+  KEY idx_seed_runs_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sender_seed_test_results (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  run_id BIGINT UNSIGNED NOT NULL,
+  sender_account_id BIGINT UNSIGNED NOT NULL,
+  seed_sender_account_id BIGINT UNSIGNED NOT NULL,
+  sender_email VARCHAR(254) NOT NULL,
+  recipient_email VARCHAR(254) NOT NULL,
+  message_id VARCHAR(998) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'pending',
+  smtp_status VARCHAR(24) NULL,
+  placement VARCHAR(24) NULL,
+  provider_response VARCHAR(1000) NULL,
+  folder_name VARCHAR(255) NULL,
+  evidence JSON NULL,
+  sent_at DATETIME NULL,
+  inspected_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_seed_result_run (run_id),
+  KEY idx_seed_result_sender (sender_account_id),
+  KEY idx_seed_result_recipient (recipient_email),
+  CONSTRAINT fk_seed_result_run FOREIGN KEY (run_id) REFERENCES sender_seed_test_runs(id) ON DELETE CASCADE,
+  CONSTRAINT fk_seed_result_sender FOREIGN KEY (sender_account_id) REFERENCES sender_accounts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_seed_result_recipient FOREIGN KEY (seed_sender_account_id) REFERENCES sender_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

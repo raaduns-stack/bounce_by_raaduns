@@ -16,6 +16,11 @@ const { scanInbox, scanAllEnabledInboxes } = require('./src/imap-scanner');
 const { createMailboxRouter } = require('./src/mailbox-router');
 const { createSenderAccountsRouter } = require('./src/sender-account-router');
 const { createSenderDomainsRouter } = require('./src/sender-domain-router');
+const { createSenderHealthRouter } = require('./src/sender-health-router');
+const { createSenderBlacklistRouter } = require('./src/sender-blacklist-router');
+const { runDailySenderReputation } = require('./src/sender-reputation');
+const { runSeedMailboxTests } = require('./src/sender-seed-testing');
+const { createSenderSeedRouter } = require('./src/sender-seed-router');
 const { createCampaignRouter } = require('./src/campaign-router');
 const { inspectSavedSubscriberDatabase } = require('./src/subscriber-suppression');
 const { createBounceRecordsRouter } = require('./src/bounce-records');
@@ -430,8 +435,11 @@ app.use(createDashboardRouter({ db, requireAuth, csrfToken, layout }));
 
 app.use('/sender/accounts', createSenderAccountsRouter({ db, requireAuth, verifyCsrf, audit, csrfToken, escapeHtml, layout }));
 app.use('/sender/domains', createSenderDomainsRouter({ db, requireAuth, verifyCsrf, audit, csrfToken, escapeHtml, layout }));
+app.use('/sender/health', createSenderHealthRouter({ db, requireAuth, verifyCsrf, audit, csrfToken, escapeHtml, layout }));
+app.use('/sender/blacklists', createSenderBlacklistRouter({ db, requireAuth, verifyCsrf, audit, csrfToken, escapeHtml, layout }));
+app.use('/sender/seeds', createSenderSeedRouter({ db, requireAuth, verifyCsrf, audit, csrfToken, escapeHtml, layout }));
 
-const senderWorkspacePaths = ['/sender', '/sender/health', '/sender/blacklists', '/sender/seeds', '/sender/reports', '/sender/integrations'];
+const senderWorkspacePaths = ['/sender', '/sender/seeds', '/sender/reports', '/sender/integrations'];
 app.get(senderWorkspacePaths, requireAuth, async (req, res, next) => {
   try {
     const [[counts]] = await db.query('SELECT (SELECT COUNT(*) FROM sender_accounts) AS sender_accounts, (SELECT COUNT(*) FROM sender_domains) AS sender_domains, (SELECT COUNT(*) FROM sender_health_checks) AS health_checks');
@@ -490,7 +498,7 @@ function layout(title, body) {
   const sidebar = renderSidebar(navPath);
   if (/<aside class="sidebar">/.test(body)) body = body.replace(/<aside class="sidebar">[\s\S]*?<\/aside>/, sidebar);
   else if (/class="[^"]*\bapp-shell\b[^"]*"/.test(body)) body = body.replace(/(<div\b[^>]*class="[^"]*\bapp-shell\b[^"]*"[^>]*>)/, '$1' + sidebar);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)} · Bounce</title><link rel="stylesheet" href="/assets/app.css?v=20261202-31"></head><body>${body}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)} · Bounce</title><link rel="stylesheet" href="/assets/app.css?v=20261204-01"></head><body>${body}</body></html>`;
 }
 function loginPage(token, message) {
   return layout('Administrator login', `<main class="auth-wrap"><section class="auth-card"><div class="brand-mark">B</div><p class="eyebrow">RAADUNS · EMAIL OPERATIONS</p><h1>Sign in to Bounce</h1><p class="muted">Administrator access only.</p>${message ? `<div class="alert">${escapeHtml(message)}</div>` : ''}<form method="post" action="/login"><input type="hidden" name="_csrf" value="${token}"><label>Email address<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="200"></label><button type="submit">Sign in</button></form><p class="footnote">Access is provisioned by an administrator. Registration is disabled.</p></section></main>`);
@@ -505,6 +513,20 @@ function escapeHtml(value) {
 const scanSchedule = cron.schedule(process.env.SCAN_CRON || '*/5 * * * *', async () => {
   try { const results = await scanAllEnabledInboxes(); console.log('[scheduled-scan]', JSON.stringify(results)); }
   catch (error) { console.error('[scheduled-scan] Failed:', error.message); }
+}, { timezone: process.env.TZ || 'UTC' });
+
+const senderSeedSchedule = cron.schedule(process.env.SENDER_SEED_CRON || '45 2 * * *', async () => {
+  try {
+    const result = await runSeedMailboxTests({ db, logger: console, trigger: 'daily_schedule' });
+    console.log('[sender-seed-daily]', JSON.stringify(result));
+  } catch (error) { console.error('[sender-seed-daily] Failed:', error.message); }
+}, { timezone: process.env.TZ || 'UTC' });
+
+const senderReputationSchedule = cron.schedule(process.env.SENDER_REPUTATION_CRON || '30 2 * * *', async () => {
+  try {
+    const result = await runDailySenderReputation({ db, logger: console, trigger: 'daily_schedule' });
+    console.log('[sender-reputation-daily]', JSON.stringify({ eligibleIps: result.eligibleIps, providerChecks: result.results.length, mxToolboxQuota: result.mxToolboxQuota }));
+  } catch (error) { console.error('[sender-reputation-daily] Failed:', error.message); }
 }, { timezone: process.env.TZ || 'UTC' });
 
 const retentionSchedule = cron.schedule(process.env.RETENTION_CRON || '17 2 * * *', async () => {
@@ -524,6 +546,7 @@ async function shutdown(signal) {
   console.log(`Received ${signal}; shutting down.`);
   scanSchedule.stop();
   retentionSchedule.stop();
+  senderReputationSchedule.stop();
   server.close(async () => {
     try { await sessionStore.close(); await db.end(); }
     finally { process.exit(0); }

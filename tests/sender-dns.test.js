@@ -79,7 +79,7 @@ function resolverFor(records = {}) {
   const db = {
     async execute(sql, params) {
       saved.push({ sql, params });
-      if (sql.startsWith('SELECT id,domain,sender_account_id')) return [[{ id:5, domain:'example.test', sender_account_id:2 }]];
+      if (sql.startsWith('SELECT s.id,s.domain_id,s.selector,d.domain')) return [[{ id:11, domain_id:5, selector:'mail', domain:'example.test' }]];
       return [{ affectedRows:1 }];
     }
   };
@@ -100,16 +100,17 @@ function resolverFor(records = {}) {
   const server = await new Promise(resolve => { const s=app.listen(0,'127.0.0.1',()=>resolve(s)); });
   try {
     const url='http://127.0.0.1:'+server.address().port+'/sender/domains/dns/check';
-    const response=await fetch(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_csrf:'csrf-test',domain_id:'5',selector:'mail'}),redirect:'manual'});
+    const response=await fetch(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_csrf:'csrf-test',selector_id:'11'}),redirect:'manual'});
     assert.equal(response.status,302);
-    assert.equal(saved.length,3);
+    assert.equal(saved.length,4);
     assert.ok(saved[1].sql.includes('INSERT INTO sender_health_checks'));
-    assert.ok(saved[2].sql.includes('UPDATE sender_domains SET verification_status'));
-    assert.equal(saved[2].params[0],'verified');
+    assert.ok(saved[2].sql.includes('UPDATE sender_domain_dkim_selectors SET status'));
+    assert.equal(saved[2].params[0],'pass');
+    assert.ok(saved[3].sql.includes('UPDATE sender_domains SET dns_evidence'));
     assert.equal(auditEvent,'sender.dns_authentication_checked');
-    const bad=await fetch(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_csrf:'csrf-test',domain_id:'5',selector:'bad.selector'}),redirect:'manual'});
+    const bad=await fetch(url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_csrf:'csrf-test',selector_id:'not-a-number'}),redirect:'manual'});
     assert.equal(bad.status,302);
-    assert.equal(saved.length,3,'invalid selector must not trigger DNS or database writes');
+    assert.equal(saved.length,4,'invalid selector id must not trigger DNS or database writes');
   } finally {
     await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
   }

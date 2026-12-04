@@ -20,6 +20,12 @@ const { decryptSenderSecret } = require('../src/sender-crypto');
         async rollback() {},
         release() {},
         async execute(sql, params) {
+          if (sql.startsWith('INSERT IGNORE INTO sender_domains')) return [{ affectedRows:1 }];
+          if (sql.startsWith('SELECT id FROM sender_domains')) return [[{ id:4 }]];
+          if (sql.startsWith('DELETE FROM sender_domain_accounts')) return [{ affectedRows:0 }];
+          if (sql.startsWith('INSERT IGNORE INTO sender_domain_accounts')) return [{ affectedRows:1 }];
+          if (sql.startsWith('DELETE FROM sender_ip_addresses')) return [{ affectedRows:0 }];
+          if (sql.startsWith('INSERT IGNORE INTO sender_ip_addresses')) return [{ affectedRows:0 }];
           if (sql.startsWith('INSERT INTO sender_accounts')) {
             account = { id: 1, name: params[0], sender_email: params[1], transport_type: params[2], provider: params[3], host: params[4], port: params[5], security_mode: params[6], username: params[7], status: 'paused' };
             return [{ insertId: 1 }];

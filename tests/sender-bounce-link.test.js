@@ -15,6 +15,11 @@ const { decryptMailboxPassword } = require('../src/mailbox-crypto');
       throw new Error('Unexpected DB SQL: '+sql);
     },
     async getConnection(){return {async beginTransaction(){},async commit(){},async rollback(){},release(){},async execute(sql,params){
+      if(sql.startsWith('INSERT IGNORE INTO sender_domains')) return [{affectedRows:1}];
+      if(sql.startsWith('SELECT id FROM sender_domains')) return [[{id:31}]];
+      if(sql.startsWith('DELETE FROM sender_domain_accounts')) return [{affectedRows:0}];
+      if(sql.startsWith('INSERT IGNORE INTO sender_domain_accounts')) return [{affectedRows:1}];
+      if(sql.startsWith('DELETE FROM sender_ip_addresses')) return [{affectedRows:0}];
       if(sql.startsWith('INSERT INTO sender_accounts')) {sender={id:12,name:params[0],sender_email:params[1],transport_type:params[2],provider:params[3],host:params[4],port:params[5],security_mode:params[6],username:params[7],status:'paused'};return [{insertId:12}];}
       if(sql.startsWith('INSERT INTO sender_credentials')) {senderCredential={credential_type:params[1],encrypted_payload:params[2]};return [{affectedRows:1}];}
       if(sql.startsWith('DELETE FROM sender_credentials')) return [{affectedRows:0}];

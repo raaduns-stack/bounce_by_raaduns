@@ -6,6 +6,8 @@ const { ImapFlow } = require('imapflow');
 const { encryptSenderSecret } = require('./sender-crypto');
 const { encryptMailboxPassword } = require('./mailbox-crypto');
 const { createSenderOAuthRouter } = require('./sender-oauth-router');
+const { syncSenderDomain, discoverSmtpEndpointAddresses, syncDiscoveredSmtpEndpoints } = require('./sender-infrastructure');
+const { discoverSenderDomain } = require('./sender-discovery');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TRANSPORTS = ['smtp', 'provider_api'];
@@ -202,6 +204,7 @@ function createSenderAccountsRouter({ db, requireAuth, verifyCsrf, audit, csrfTo
       const value = validateSenderAccount(body, !id);
       const addToBounce = ['1','true','on'].includes(String(req.body.also_add_to_bounce || '').toLowerCase());
       const bounceValue = addToBounce ? validateBounceMailbox(req.body) : null;
+      const discoveredEndpointIps = value.transport_type === 'smtp' ? await discoverSmtpEndpointAddresses(value.host) : [];
       if (addToBounce) {
         const [duplicateInbox] = await db.execute('SELECT id FROM bounce_inboxes WHERE email_address=? LIMIT 1', [bounceValue.email_address]);
         if (duplicateInbox.length) throw new Error('This email address already exists in Bounce Management. No duplicate inbox was created.');
@@ -218,6 +221,8 @@ function createSenderAccountsRouter({ db, requireAuth, verifyCsrf, audit, csrfTo
         const [result] = await connection.execute('INSERT INTO sender_accounts (name,sender_email,transport_type,provider,host,port,security_mode,username,status,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,\'paused\',?,?)', [value.name,value.sender_email,value.transport_type,value.provider || null,value.host || null,value.port,value.security_mode || null,value.username || null,req.session.adminId,req.session.adminId]);
         accountId = result.insertId;
       }
+      const domainRecord = await syncSenderDomain(connection, { id: accountId, sender_email: value.sender_email });
+      await syncDiscoveredSmtpEndpoints(connection, accountId, domainRecord.domainId, value.transport_type === 'smtp' ? value.host : '', discoveredEndpointIps);
       if (value.secret) {
         const type = value.transport_type === 'smtp' ? 'smtp_password' : 'provider_token';
         const envelope = JSON.stringify(encryptSenderSecret(value.secret));
@@ -226,6 +231,8 @@ function createSenderAccountsRouter({ db, requireAuth, verifyCsrf, audit, csrfTo
       }
       await connection.commit();
       await audit(req, id ? 'sender.account_updated' : 'sender.account_created', { senderAccountId: accountId, transportType: value.transport_type, provider: value.provider, senderEmail: value.sender_email, credentialChanged: Boolean(value.secret) });
+      // Discovery is deliberately detached from the account-save response. DNS failures never block account configuration.
+      setImmediate(() => discoverSenderDomain(db, domainRecord.domainId).catch(error => { if (process.env.NODE_ENV !== 'test') console.error('[sender-discovery] domain discovery failed:', error && error.message ? error.message : 'unknown error'); }));
       let bounceNotice = '';
       if (addToBounce) {
         const safeConfig = { imap_host: bounceValue.imap_host, imap_port: bounceValue.imap_port, encryption: bounceValue.encryption, username: bounceValue.username, password: bounceValue.password };
