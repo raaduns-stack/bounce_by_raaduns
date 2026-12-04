@@ -18,7 +18,7 @@ const { loadSenderAccounts, loadSeedMailboxes, smtpOptions } = require('../src/s
   assert.equal(tls.auth.pass, 'p');
   assert.equal(tls.tls.rejectUnauthorized, true);
   const affected = smtpOptions({ transport_type: 'smtp', sender_email: 'vivian.may@bahaso.org', host: 'smtp.example.test', port: 587, security_mode: 'starttls' }, 'p');
-  assert.equal(affected.tls.rejectUnauthorized, false);
+  assert.equal(affected.tls.rejectUnauthorized, true);
   const unaffected = smtpOptions({ transport_type: 'smtp', sender_email: 'other@example.test', host: 'smtp.example.test', port: 587, security_mode: 'starttls' }, 'p');
   assert.equal(unaffected.tls.rejectUnauthorized, true);
   const starttls = smtpOptions({ transport_type: 'smtp', host: 'smtp.example.test', port: 587, security_mode: 'starttls', username: 'u' }, 'p');

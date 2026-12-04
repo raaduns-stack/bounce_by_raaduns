@@ -11,21 +11,20 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function loadSenderAccounts(db) {
   const [rows] = await db.execute(
-    "SELECT a.id,a.name,a.sender_email,a.transport_type,a.provider,a.host,a.port,a.security_mode,a.username,a.status,c.credential_type,c.encrypted_payload FROM sender_accounts a LEFT JOIN sender_credentials c ON c.sender_account_id=a.id WHERE a.status='enabled' ORDER BY a.id"
+    "SELECT a.id,a.name,a.sender_email,a.transport_type,a.provider,a.host,a.port,a.security_mode,a.username,a.status,a.smtp_verification_status,a.smtp_verified_at,a.smtp_verification_diagnostic,c.credential_type,c.encrypted_payload FROM sender_accounts a LEFT JOIN sender_credentials c ON c.sender_account_id=a.id WHERE a.status='enabled' ORDER BY a.id"
   );
   return rows;
 }
 
 async function loadSeedMailboxes(db) {
   const [rows] = await db.execute(
-    "SELECT a.id AS sender_account_id,a.name,a.sender_email,b.id AS inbox_id,b.imap_host,b.imap_port,b.encryption,b.username,b.password_ciphertext,b.connection_verified_at,b.connection_verified_hash,b.connection_test_status FROM sender_accounts a LEFT JOIN bounce_inboxes b ON LOWER(b.email_address)=LOWER(a.sender_email) WHERE a.status='enabled' ORDER BY a.id"
+    "SELECT a.id AS sender_account_id,a.name,a.sender_email,a.smtp_verification_status,a.smtp_verified_at,a.smtp_verification_diagnostic,b.id AS inbox_id,b.imap_host,b.imap_port,b.encryption,b.username,b.password_ciphertext,b.connection_verified_at,b.connection_verified_hash,b.connection_test_status FROM sender_accounts a LEFT JOIN bounce_inboxes b ON LOWER(b.email_address)=LOWER(a.sender_email) WHERE a.status='enabled' ORDER BY a.id"
   );
   return rows;
 }
 
 function smtpOptions(sender, secret) {
   if (sender.transport_type !== 'smtp') return null;
-  const certificateValidationDisabled = ['vivian.may@bahaso.org', 'cordinators@advisorsme.uk'].includes(String(sender.sender_email || '').toLowerCase());
   return {
     host: sender.host,
     port: Number(sender.port),
@@ -35,7 +34,7 @@ function smtpOptions(sender, secret) {
     connectionTimeout: 15000,
     greetingTimeout: 10000,
     socketTimeout: 20000,
-    tls: { rejectUnauthorized: !certificateValidationDisabled }
+    tls: { rejectUnauthorized: true }
   };
 }
 
@@ -160,7 +159,7 @@ async function runSeedMailboxTests({ db, trigger = 'daily_schedule', logger = co
         } catch (error) {
           status = 'failed';
           smtpStatus = smtpStatus === 'accepted' ? smtpStatus : 'failed';
-          response = String(error && (error.response || error.message) || 'Test failed').replace(/[\\r\\n\\t]+/g, ' ').slice(0, 1000);
+          response = String(error && (error.response || error.message) || 'Test failed').replace(/[\r\n\t]+/g, ' ').slice(0, 1000);
           evidence = { errorCode: String(error.code || 'TEST_FAILED').slice(0, 80) };
           failed += 1;
         }
